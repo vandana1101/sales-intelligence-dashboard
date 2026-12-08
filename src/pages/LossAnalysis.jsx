@@ -165,9 +165,11 @@ function Table({ columns, rows }) {
 
 export default function LossAnalysis({ data, settings = {} }) {
   const allRows = useMemo(() => (data?.opportunities || []).filter((row) => {
-    const outcome = text(field(row, ["Outcome bucket", "Outcome Bucket"]), "").toLowerCase();
-    const stage = text(field(row, ["Opportunity Stage", "Stage"]), "").toLowerCase();
-    return outcome === "lost" || stage === "lost";
+    const stage = text(field(row, ["Opportunity Stage", "Stage"]), "")
+      .toLowerCase()
+      .replace(/\s+/g, " ")
+      .trim();
+    return stage === "lost" || stage === "hold";
   }), [data]);
 
   const [search, setSearch] = useState("");
@@ -258,7 +260,7 @@ export default function LossAnalysis({ data, settings = {} }) {
     { key: "source", label: "Loss by Lead Source", rows: sourceData },
   ];
 
-  if (!allRows.length) return <div className="p-8"><div className="rounded-2xl border border-slate-200 bg-white p-16 text-center"><AlertTriangle size={40} className="mx-auto text-slate-300" /><h2 className="mt-5 text-xl font-bold text-slate-900">No lost opportunities found</h2><p className="mt-2 text-sm text-slate-500">This page uses opportunity records with Outcome Bucket = Lost.</p></div></div>;
+  if (!allRows.length) return <div className="p-8"><div className="rounded-2xl border border-slate-200 bg-white p-16 text-center"><AlertTriangle size={40} className="mx-auto text-slate-300" /><h2 className="mt-5 text-xl font-bold text-slate-900">No lost opportunities found</h2><p className="mt-2 text-sm text-slate-500">This page includes opportunities where Opportunity Stage is Lost or Hold.</p></div></div>;
 
   return (
     <div className="space-y-6 p-8">

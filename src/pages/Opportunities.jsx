@@ -1235,6 +1235,7 @@ function OrderBookTargetSection({ opportunities, compactOnly = false, quarterFil
         const assignedTo = text(opportunity["Assigned To"]);
         const vertical = text(opportunity["PCS Vertical"] || opportunity["PCS  Vertical"] || opportunity["PCS_Vertical"]);
         if (
+          getOutcome(opportunity) !== "Won" ||
           getOBQuarter(date, Number(targetState.fiscalYearStart)) !== quarter ||
           !matchOBVertical(target.vertical, vertical) ||
           !getOBOwnerMatch(target.owner, assignedTo, owners)
@@ -1255,6 +1256,53 @@ function OrderBookTargetSection({ opportunities, compactOnly = false, quarterFil
       balance: totalTarget - totalAchieved,
     };
   }), [targetState, opportunities, owners]);
+
+  // Won opportunities are also checked against the uploaded target matrix.
+  // A row is flagged when the owner/vertical has no target row, or when its
+  // matching row has a blank target for that specific quarter.
+  const wonWithoutTargetRows = useMemo(() => {
+    const grouped = new Map();
+    opportunities.forEach((opportunity) => {
+      if (getOutcome(opportunity) !== "Won") return;
+      const date = parseOBDate(opportunity["Opportunity Created Date"]);
+      const quarter = getOBQuarter(date, Number(targetState.fiscalYearStart));
+      if (!quarter || !selectedQuarterNumbers.includes(quarter)) return;
+      const owner = text(opportunity["Assigned To"]) || "Unassigned";
+      const vertical = text(opportunity["PCS Vertical"] || opportunity["PCS  Vertical"] || opportunity["PCS_Vertical"]) || "Unknown";
+      if (ownerFilter.length && !ownerFilter.some((item) => getOBOwnerMatch(item, owner, owners))) return;
+      if (pcsVerticalFilter.length && !pcsVerticalFilter.some((item) => matchOBVertical(item, vertical))) return;
+
+      const matchingTargets = targetState.rows.filter((target) =>
+        matchOBVertical(target.vertical, vertical) && getOBOwnerMatch(target.owner, owner, owners)
+      );
+      const quarterTarget = matchingTargets.find((target) => target[`q${quarter}`] != null);
+      if (quarterTarget) return;
+
+      const key = `${normalizeOBText(owner)}|${normalizeOBText(vertical)}|Q${quarter}`;
+      if (!grouped.has(key)) {
+        grouped.set(key, {
+          owner,
+          vertical,
+          quarter: `Q${quarter}`,
+          opportunityCount: 0,
+          wonValue: 0,
+          reason: matchingTargets.length ? "Quarter target is blank" : "No matching owner + vertical target row",
+          opportunities: [],
+        });
+      }
+      const group = grouped.get(key);
+      group.opportunityCount += 1;
+      group.wonValue += getOpportunityValueCrores(opportunity);
+      group.opportunities.push({
+        id: text(opportunity["Opportunity ID"] || opportunity["Opp ID"] || "—"),
+        name: text(opportunity["Opportunity Name"] || "—"),
+        stage: text(opportunity["Opportunity Stage"]),
+        createdDate: date ? date.toLocaleDateString("en-IN") : "—",
+        value: getOpportunityValueCrores(opportunity),
+      });
+    });
+    return [...grouped.values()].sort((a, b) => b.wonValue - a.wonValue);
+  }, [opportunities, targetState, selectedQuarterNumbers, ownerFilter, pcsVerticalFilter, owners]);
 
   const visibleAchievementRows = useMemo(() => achievementRows.filter((row) => {
     const ownerMatches = !ownerFilter.length || ownerFilter.some((owner) => getOBOwnerMatch(row.owner, owner, owners));
@@ -1288,8 +1336,9 @@ function OrderBookTargetSection({ opportunities, compactOnly = false, quarterFil
       quarterly: quarterRows,
       annual: visibleAchievementRows.map((row) => ({ Vertical: row.vertical, Individual: row.owner, Target: row.totalTarget, Achieved: row.totalAchieved, "Achievement %": row.achievementPct, Balance: row.balance })),
       detail: visibleAchievementRows.map((row) => ({ Vertical: row.vertical, Individual: row.owner, "Q1 Target": row.q1, "Q1 Achieved": row.quarterAchievements[0], "Q2 Target": row.q2, "Q2 Achieved": row.quarterAchievements[1], "Q3 Target": row.q3, "Q3 Achieved": row.quarterAchievements[2], "Q4 Target": row.q4, "Q4 Achieved": row.quarterAchievements[3], "Annual Target": row.totalTarget, "Annual Achieved": row.totalAchieved, "Achievement %": row.achievementPct, Balance: row.balance })),
+      wonWithoutTarget: wonWithoutTargetRows.flatMap((row) => row.opportunities.map((item) => ({ Vertical: row.vertical, Individual: row.owner, Quarter: row.quarter, "Opportunity ID": item.id, "Opportunity Name": item.name, Stage: item.stage, "Created Date": item.createdDate, "Won Value (Cr)": item.value, Reason: row.reason }))),
     });
-  }, [visibleAchievementRows, totals, quarterFilter, onExportData]);
+  }, [visibleAchievementRows, totals, quarterFilter, onExportData, wonWithoutTargetRows]);
 
   const chartQuarter = quarterFilter.length
     ? `Q${Number(String(quarterFilter[0]).match(/^Q([1-4])/)?.[1] || 1)}`
@@ -1456,6 +1505,51 @@ function OrderBookTargetSection({ opportunities, compactOnly = false, quarterFil
             </tbody>
           </table>
         </div>
+      </ChartCard>
+
+      <ChartCard title="Won Opportunities Without Quarterly Target" subtitle="Won cases where the owner and vertical have no target row, or the target is blank for that quarter · Based on Opportunity Created Date">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+          <div className="text-sm text-slate-600">
+            <span className="font-semibold text-slate-900">{wonWithoutTargetRows.reduce((sum, row) => sum + row.opportunityCount, 0)}</span> Won opportunities · <span className="font-semibold text-slate-900">{formatOBCr(wonWithoutTargetRows.reduce((sum, row) => sum + row.wonValue, 0))}</span> without quarterly target
+          </div>
+          <span className="text-xs text-slate-400">Does not change target achievement KPIs</span>
+        </div>
+        {wonWithoutTargetRows.length ? (
+          <div className="overflow-x-auto rounded-xl border border-slate-200">
+            <table className="w-full min-w-[1050px] text-xs border-collapse">
+              <thead>
+                <tr className="bg-amber-50 text-slate-600">
+                  {['Individual', 'Vertical', 'Quarter', 'Won Opportunities', 'Won Value (Cr)', 'Target Status', 'Opportunity Details'].map((heading) => (
+                    <th key={heading} className="px-3 py-3 text-left border border-slate-200">{heading}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {wonWithoutTargetRows.map((row) => (
+                  <tr key={`${row.owner}-${row.vertical}-${row.quarter}`} className="hover:bg-slate-50 align-top">
+                    <td className="px-3 py-3 border border-slate-200 font-semibold whitespace-nowrap">{row.owner}</td>
+                    <td className="px-3 py-3 border border-slate-200">{row.vertical}</td>
+                    <td className="px-3 py-3 border border-slate-200">{row.quarter}</td>
+                    <td className="px-3 py-3 border border-slate-200 text-right">{row.opportunityCount}</td>
+                    <td className="px-3 py-3 border border-slate-200 text-right font-semibold">{row.wonValue.toFixed(2)}</td>
+                    <td className="px-3 py-3 border border-slate-200"><span className="inline-flex rounded-full bg-amber-100 text-amber-800 px-2 py-1">{row.reason}</span></td>
+                    <td className="px-3 py-3 border border-slate-200">
+                      <div className="space-y-1">
+                        {row.opportunities.map((item, index) => (
+                          <div key={`${item.id}-${index}`} className="text-slate-600">
+                            <span className="font-semibold text-slate-800">{item.id}</span> · {item.name} · {item.stage} · {item.createdDate} · {formatOBCr(item.value)}
+                          </div>
+                        ))}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-8 text-center text-sm text-slate-500">No Won opportunities without a quarterly target for the selected filters.</div>
+        )}
       </ChartCard>
     </section>
   );

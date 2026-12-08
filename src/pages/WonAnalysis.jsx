@@ -1172,48 +1172,27 @@ export default function WonAnalysis({
   ======================================================= */
 
   const rows = useMemo(() => {
+    const source = Array.isArray(data?.opportunities)
+      ? data.opportunities
+      : [];
 
-    const source =
-      Array.isArray(
-        data?.opportunities
-      )
-        ? data.opportunities
-        : [];
+    const wonStages = [
+      "won",
+      "onboarded",
+      "1st invoice",
+      "agreement",
+      "loi received",
+    ];
 
-    return source.filter(
-      (row) => {
+    return source.filter((row) => {
+      const stage = text(row?.["Opportunity Stage"])
+        .toLowerCase()
+        .replace(/\s+/g, " ")
+        .trim();
 
-        const stage =
-          text(
-            row?.[
-              "Opportunity Stage"
-            ]
-          ).toLowerCase();
-
-        const outcome =
-          text(
-            row?.[
-              "Outcome bucket"
-            ] ||
-            row?.[
-              "Outcome Bucket"
-            ]
-          ).toLowerCase();
-
-        const dateWon =
-          getWonDate(row);
-
-        return (
-          outcome === "won" ||
-          outcome.includes("won") ||
-          stage === "won" ||
-          !!dateWon
-        );
-      }
-    );
-
+      return wonStages.includes(stage);
+    });
   }, [data]);
-
 
   /* =======================================================
      FILTER STATE
