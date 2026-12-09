@@ -1315,7 +1315,13 @@ function OrderBookTargetSection({ opportunities, compactOnly = false, quarterFil
       const value = row[`q${q}`];
       return qSum + (value == null ? 0 : Number(value));
     }, 0), 0);
-    const achieved = visibleAchievementRows.reduce((sum, row) => sum + selectedQuarterNumbers.reduce((qSum, q) => qSum + (row.quarterAchievements[q - 1] || 0), 0), 0);
+    // KPI achievement includes only quarters where this owner + vertical
+    // has an assigned quarterly target. Wins without a quarterly target are
+    // reported separately and must not inflate Total Achieved.
+    const achieved = visibleAchievementRows.reduce((sum, row) => sum + selectedQuarterNumbers.reduce((qSum, q) => {
+      const quarterTarget = row[`q${q}`];
+      return qSum + (quarterTarget == null ? 0 : (row.quarterAchievements[q - 1] || 0));
+    }, 0), 0);
     return { target, achieved, pct: target > 0 ? achieved / target * 100 : 0, balance: target - achieved };
   }, [visibleAchievementRows, selectedQuarterNumbers]);
 
@@ -1346,25 +1352,36 @@ function OrderBookTargetSection({ opportunities, compactOnly = false, quarterFil
 
   const quarterChartData = useMemo(() => visibleAchievementRows.map((row) => {
     const q = Number(chartQuarter.slice(1)) - 1;
+    const quarterTarget = row[`q${q + 1}`];
     return {
       name: `${row.owner} · ${row.vertical}`,
-      target: row[`q${q + 1}`] == null ? 0 : Number(row[`q${q + 1}`]),
+      target: quarterTarget == null ? 0 : Number(quarterTarget),
       achieved: row.quarterAchievements[q],
-      completed: Math.min(row.quarterAchievements[q], row[`q${q + 1}`] == null ? 0 : Number(row[`q${q + 1}`])),
-      remaining: Math.max((row[`q${q + 1}`] == null ? 0 : Number(row[`q${q + 1}`])) - row.quarterAchievements[q], 0),
-      overTarget: Math.max(row.quarterAchievements[q] - (row[`q${q + 1}`] == null ? 0 : Number(row[`q${q + 1}`])), 0),
-      hasTarget: row[`q${q + 1}`] != null,
+      completed: Math.min(row.quarterAchievements[q], quarterTarget == null ? 0 : Number(quarterTarget)),
+      remaining: Math.max((quarterTarget == null ? 0 : Number(quarterTarget)) - row.quarterAchievements[q], 0),
+      overTarget: Math.max(row.quarterAchievements[q] - (quarterTarget == null ? 0 : Number(quarterTarget)), 0),
+      hasTarget: quarterTarget != null,
     };
-  }).filter((row) => row.hasTarget || row.achieved > 0), [visibleAchievementRows, chartQuarter]);
+  }).filter((row) => row.hasTarget), [visibleAchievementRows, chartQuarter]);
 
-  const annualChartData = useMemo(() => visibleAchievementRows.map((row) => ({
-    name: `${row.owner} · ${row.vertical}`,
-    target: row.totalTarget,
-    achieved: row.totalAchieved,
-    completed: Math.min(row.totalAchieved, row.totalTarget),
-    remaining: Math.max(row.totalTarget - row.totalAchieved, 0),
-    overTarget: Math.max(row.totalAchieved - row.totalTarget, 0),
-  })).filter((row) => row.target > 0 || row.achieved > 0), [visibleAchievementRows]);
+  // Annual chart includes only owner + vertical combinations with an
+  // assigned annual target. Unmatched wins remain in the separate exception table.
+  const annualChartData = useMemo(() => visibleAchievementRows.map((row) => {
+    // Annual chart compares achievement only in quarters that have an
+    // assigned target. The detailed table still shows all quarterly wins,
+    // including wins in blank-target quarters.
+    const targetBackedAchieved = [1, 2, 3, 4].reduce((sum, quarter) => {
+      return sum + (row[`q${quarter}`] == null ? 0 : (row.quarterAchievements[quarter - 1] || 0));
+    }, 0);
+    return {
+      name: `${row.owner} · ${row.vertical}`,
+      target: row.totalTarget,
+      achieved: targetBackedAchieved,
+      completed: Math.min(targetBackedAchieved, row.totalTarget),
+      remaining: Math.max(row.totalTarget - targetBackedAchieved, 0),
+      overTarget: Math.max(targetBackedAchieved - row.totalTarget, 0),
+    };
+  }).filter((row) => row.target > 0), [visibleAchievementRows]);
 
   const handleUpload = async (event) => {
     const file = event.target.files?.[0];
