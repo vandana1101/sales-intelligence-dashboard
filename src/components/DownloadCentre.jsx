@@ -4,7 +4,9 @@ import { toPng } from "html-to-image";
 import { Download, FileSpreadsheet, Image as ImageIcon, Table2, CheckSquare, Square } from "lucide-react";
 import { dashboardExportRegistry } from "./dashboard/exportRegistry";
 
-const PAGE_ORDER = ["overview", "opportunities", "won-analysis", "loss-analysis", "leads", "activities", "insights", "comparison", "forecast", "custom-charts"];
+const PAGE_ORDER = ["opportunities", "activities", "overview", "won-analysis", "loss-analysis", "leads", "insights", "comparison", "forecast", "custom-charts"];
+
+const PRIORITY_LABEL = /priority|opportunity stage summary|vertical-wise order book|assigned to .*opportunity stage|pipeline by pcs vertical|meeting mode|quarterly target vs achieved|annual target vs achieved/i;
 
 function safeSheetName(value, used) {
   const base = String(value || "Data").replace(/[\\/?*:[\]]/g, " ").trim().slice(0, 31) || "Data";
@@ -29,7 +31,9 @@ function getPageGroups() {
       const title = card.querySelector("h3")?.textContent?.trim() || `Chart ${index + 1}`;
       return { key: `${pageId}:chart:${index}`, title, pageId, pageLabel, element: chart };
     }).filter(Boolean);
-    const sections = (registered?.sections || []).filter((section) => Array.isArray(section.rows) && section.rows.length);
+    const sections = (registered?.sections || [])
+      .filter((section) => Array.isArray(section.rows) && section.rows.length)
+      .map((section, index) => ({ ...section, key: `${pageId}:registered:${section.key || index}` }));
     // Also include native HTML tables on pages that do not currently publish
     // a dedicated exportSections array. These rows reflect the rendered filters.
     Array.from(root.querySelectorAll("table")).forEach((table, index) => {
@@ -48,8 +52,13 @@ function getPageGroups() {
         rows: bodyRows.map((values) => Object.fromEntries(headers.map((header, columnIndex) => [header || `Column ${columnIndex + 1}`, values[columnIndex] ?? ""]))),
       });
     });
+    charts.sort((a, b) => Number(PRIORITY_LABEL.test(b.title)) - Number(PRIORITY_LABEL.test(a.title)));
+    sections.sort((a, b) => Number(PRIORITY_LABEL.test(b.label)) - Number(PRIORITY_LABEL.test(a.label)));
     return { pageId, pageLabel, charts, sections };
-  }).sort((a, b) => PAGE_ORDER.indexOf(a.pageId) - PAGE_ORDER.indexOf(b.pageId));
+  }).sort((a, b) => {
+    const ai = PAGE_ORDER.indexOf(a.pageId), bi = PAGE_ORDER.indexOf(b.pageId);
+    return (ai < 0 ? 999 : ai) - (bi < 0 ? 999 : bi);
+  });
 }
 
 function makePreviewRows(rows) {
@@ -105,8 +114,20 @@ export default function DownloadCentre() {
   }, [groups]);
 
   const itemCount = useMemo(() => groups.reduce((sum, group) => sum + group.charts.length + group.sections.length, 0), [groups]);
+  const priorityCharts = useMemo(() => groups.flatMap((group) => group.charts.filter((item) => PRIORITY_LABEL.test(item.title))), [groups]);
+  const priorityTables = useMemo(() => groups.flatMap((group) => group.sections
+    .filter((item) => PRIORITY_LABEL.test(item.label))
+    .map((item) => ({ ...item, pageId: group.pageId, pageLabel: group.pageLabel, selectionKey: `${group.pageId}:table:${item.key}` }))), [groups]);
+  const regularGroups = useMemo(() => groups.map((group) => ({
+    ...group,
+    charts: group.charts.filter((item) => !PRIORITY_LABEL.test(item.title)),
+    sections: group.sections.filter((item) => !PRIORITY_LABEL.test(item.label)),
+  })).filter((group) => group.charts.length || group.sections.length), [groups]);
   const toggle = (key) => setSelected((old) => { const next = new Set(old); next.has(key) ? next.delete(key) : next.add(key); return next; });
-  const selectAll = () => setSelected(new Set(groups.flatMap((group) => [...group.charts.map((item) => item.key), ...group.sections.map((item) => `${group.pageId}:table:${item.key}`)])));
+  const keysForGroup = (group) => [...group.charts.map((item) => item.key), ...group.sections.map((item) => `${group.pageId}:table:${item.key}`)];
+  const selectGroup = (group) => setSelected((old) => new Set([...old, ...keysForGroup(group)]));
+  const clearGroup = (group) => setSelected((old) => { const next = new Set(old); keysForGroup(group).forEach((key) => next.delete(key)); return next; });
+  const selectAll = () => setSelected(new Set(groups.flatMap(keysForGroup)));
   const clearAll = () => setSelected(new Set());
 
   async function downloadSelected() {
@@ -160,8 +181,16 @@ export default function DownloadCentre() {
       </div>
       <div className="mb-5 flex items-center justify-between rounded-2xl border border-slate-200 bg-white px-5 py-4"><div className="text-sm text-slate-600">{selected.size} of {itemCount} items selected</div><button onClick={downloadSelected} disabled={!selected.size || exporting} className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-3 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"><Download size={16}/>{exporting ? "Preparing workbook…" : "Download selected (.xlsx)"}</button></div>
       <div className="space-y-6">
-        {groups.map((group) => <section key={group.pageId} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <div className="mb-4 flex items-center justify-between"><h2 className="text-lg font-bold text-slate-900">{group.pageLabel}</h2><span className="text-xs text-slate-500">{group.charts.length} charts · {group.sections.length} tables</span></div>
+        {(priorityCharts.length > 0 || priorityTables.length > 0) && <section className="rounded-2xl border-2 border-indigo-200 bg-indigo-50/40 p-5 shadow-sm">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div><h2 className="text-lg font-bold text-indigo-950">Priority Charts & Tables</h2><p className="mt-1 text-xs text-indigo-700">Key summaries from Opportunities and Activities, shown first for quick selection.</p></div>
+            <span className="text-xs font-semibold text-indigo-700">{priorityCharts.length} charts · {priorityTables.length} tables</span>
+          </div>
+          {priorityCharts.length > 0 && <><div className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-700"><ImageIcon size={16}/> Priority charts</div><div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{priorityCharts.map((chart) => <label key={chart.key} className={`cursor-pointer rounded-xl border bg-white p-3 ${selected.has(chart.key) ? "border-indigo-300 bg-indigo-50/50" : "border-slate-200"}`}><div className="mb-2 flex items-center gap-2"><input type="checkbox" checked={selected.has(chart.key)} onChange={() => toggle(chart.key)} className="h-4 w-4 accent-indigo-600"/><span className="text-sm font-semibold text-slate-800">{chart.pageLabel} · {chart.title}</span></div><div className="flex h-24 items-center justify-center overflow-hidden rounded-lg border border-slate-100 bg-white p-1">{chartImages[chart.key] ? <img src={chartImages[chart.key]} alt={`${chart.title} preview`} className="h-full w-full object-contain" /> : <span className="text-xs text-slate-400">Preparing chart preview…</span>}</div></label>)}</div></>}
+          {priorityTables.length > 0 && <div className="mt-5"><div className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-700"><Table2 size={16}/> Priority tables</div><div className="grid gap-3 lg:grid-cols-2">{priorityTables.map((section) => { const key = section.selectionKey; const rows = makePreviewRows(section.rows); const columns = section.columns?.length ? section.columns : Array.from(new Set(rows.flatMap((row) => Object.keys(row)))); return <label key={key} className={`block min-w-0 cursor-pointer rounded-xl border bg-white p-3 ${selected.has(key) ? "border-indigo-300 bg-indigo-50/40" : "border-slate-200"}`}><div className="mb-2 flex items-center gap-2"><input type="checkbox" checked={selected.has(key)} onChange={() => toggle(key)} className="h-4 w-4 accent-indigo-600"/><span className="text-sm font-semibold text-slate-800">{section.pageLabel} · {section.label.replace(/^Priority · /, "")}</span><span className="ml-auto text-xs text-slate-500">{section.rows.length.toLocaleString("en-IN")} rows</span></div><div className="overflow-x-auto rounded-lg border border-slate-200 bg-white"><table className="min-w-full text-left text-xs"><thead className="bg-slate-100 text-slate-600"><tr>{columns.slice(0, 6).map((column) => <th key={String(column)} className="whitespace-nowrap px-2 py-2 font-semibold">{String(column)}</th>)}</tr></thead><tbody>{rows.map((row, index) => <tr key={index} className="border-t border-slate-100">{columns.slice(0, 6).map((column) => <td key={String(column)} className="max-w-36 truncate whitespace-nowrap px-2 py-2 text-slate-600">{String(row[column] ?? "")}</td>)}</tr>)}</tbody></table></div></label>; })}</div></div>}
+        </section>}
+        {regularGroups.map((group) => <section key={group.pageId} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-bold text-slate-900">{group.pageLabel}</h2><div className="flex items-center gap-3"><span className="text-xs text-slate-500">{group.charts.length} charts · {group.sections.length} tables</span><button onClick={() => selectGroup(group)} className="text-xs font-semibold text-indigo-700 hover:underline">Select all</button><button onClick={() => clearGroup(group)} className="text-xs font-semibold text-slate-500 hover:underline">Clear</button></div></div>
           {group.charts.length > 0 && <><div className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-700"><ImageIcon size={16}/> Charts</div><div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{group.charts.map((chart) => <label key={chart.key} className={`cursor-pointer rounded-xl border p-3 ${selected.has(chart.key) ? "border-indigo-300 bg-indigo-50/50" : "border-slate-200"}`}><div className="mb-2 flex items-center gap-2"><input type="checkbox" checked={selected.has(chart.key)} onChange={() => toggle(chart.key)} className="h-4 w-4 accent-indigo-600"/><span className="text-sm font-semibold text-slate-800">{chart.title}</span></div><div className="flex h-24 items-center justify-center overflow-hidden rounded-lg border border-slate-100 bg-white p-1">{chartImages[chart.key] ? <img src={chartImages[chart.key]} alt={`${chart.title} preview`} className="h-full w-full object-contain" /> : <span className="text-xs text-slate-400">Preparing chart preview…</span>}</div></label>)}</div></>}
           {group.sections.length > 0 && <div className="mt-5"><div className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-700"><Table2 size={16}/> Tables & data</div><div className="grid gap-3 lg:grid-cols-2">{group.sections.map((section) => { const key = `${group.pageId}:table:${section.key}`; const rows = makePreviewRows(section.rows); const columns = section.columns?.length ? section.columns : Array.from(new Set(rows.flatMap((row) => Object.keys(row)))); return <label key={key} className={`block min-w-0 cursor-pointer rounded-xl border p-3 ${selected.has(key) ? "border-indigo-300 bg-indigo-50/40" : "border-slate-200"}`}><div className="mb-2 flex items-center gap-2"><input type="checkbox" checked={selected.has(key)} onChange={() => toggle(key)} className="h-4 w-4 accent-indigo-600"/><span className="text-sm font-semibold text-slate-800">{section.label}</span><span className="ml-auto text-xs text-slate-500">{section.rows.length.toLocaleString("en-IN")} rows</span></div><div className="overflow-x-auto rounded-lg border border-slate-200 bg-white"><table className="min-w-full text-left text-xs"><thead className="bg-slate-100 text-slate-600"><tr>{columns.slice(0, 6).map((column) => <th key={String(column)} className="whitespace-nowrap px-2 py-2 font-semibold">{String(column)}</th>)}</tr></thead><tbody>{rows.map((row, index) => <tr key={index} className="border-t border-slate-100">{columns.slice(0, 6).map((column) => <td key={String(column)} className="max-w-36 truncate whitespace-nowrap px-2 py-2 text-slate-600">{String(row[column] ?? "")}</td>)}</tr>)}</tbody></table></div></label>; })}</div></div>}
           {!group.charts.length && !group.sections.length && <p className="text-sm text-slate-400">No exportable charts or tables are available on this page.</p>}

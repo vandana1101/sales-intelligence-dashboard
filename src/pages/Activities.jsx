@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import {
   Activity,
@@ -34,6 +34,7 @@ import KPI from "../components/dashboard/KPI";
 import ChartCard from "../components/dashboard/ChartCard";
 import SectionHeader from "../components/dashboard/SectionHeader";
 import ExcelExportButton from "../components/dashboard/ExcelExportButton";
+import { registerDashboardExport } from "../components/dashboard/exportRegistry";
 import MultiSelectFilter from "../components/dashboard/MultiSelectFilter";
 
 
@@ -1134,6 +1135,13 @@ function Activities({
     });
     return [...map.values()].sort((a, b) => a.assignedTo.localeCompare(b.assignedTo));
   }, [modeAssignedData]);
+
+  useEffect(() => {
+    registerDashboardExport("activities", "Activities", [
+      { key: "priority-meeting-mode-owner", label: "Priority · Meeting Mode & Owner Count", columns: ["Mode of Meeting", "Assigned To", "Count"], rows: modeAssignedData.map((item) => ({ "Mode of Meeting": item.mode, "Assigned To": item.assignedTo, Count: item.count })) },
+      { key: "priority-meeting-mode-pivot", label: "Priority · Meeting Mode × Owner Summary", rows: modeAssignedChartData },
+    ]);
+  }, [modeAssignedData, modeAssignedChartData]);
 
   const ageData =
     useMemo(() => {

@@ -38,6 +38,7 @@ import KPI from "../components/dashboard/KPI";
 import ChartCard from "../components/dashboard/ChartCard";
 import SectionHeader from "../components/dashboard/SectionHeader";
 import ExcelExportButton from "../components/dashboard/ExcelExportButton";
+import { registerDashboardExport } from "../components/dashboard/exportRegistry";
 import {
   getOpportunityValue,
   getOpportunityValueCrores,
@@ -1483,6 +1484,11 @@ function OrderBookTargetSection({ opportunities, compactOnly = false, quarterFil
       </div>
 
       <ChartCard title="Detailed OB Target vs Achievement" subtitle="Quarterly and annual comparison by vertical and individual · Values in Crores">
+        <div className="mb-3 flex flex-wrap gap-2 text-[11px] font-medium">
+          <span className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-amber-800">No target assigned</span>
+          <span className="rounded-md border border-emerald-200 bg-emerald-100 px-2 py-1 text-emerald-800">Achievement against target</span>
+          <span className="rounded-md border border-orange-200 bg-orange-100 px-2 py-1 text-orange-800">Achievement without target</span>
+        </div>
         <div className="overflow-x-auto rounded-xl border border-slate-200">
           <table className="w-full min-w-[1450px] text-xs border-collapse">
             <thead>
@@ -1507,14 +1513,26 @@ function OrderBookTargetSection({ opportunities, compactOnly = false, quarterFil
                 <tr key={`${row.vertical}-${row.owner}-${index}`} className="hover:bg-slate-50">
                   <td className="px-3 py-2.5 border border-slate-200 font-medium">{row.vertical}</td>
                   <td className="px-3 py-2.5 border border-slate-200 font-semibold whitespace-nowrap">{row.owner}</td>
-                  {[row.q1, row.q2, row.q3, row.q4].map((target, qIndex) => (
-                    <Fragment key={qIndex}>
-                      <td className="px-3 py-2.5 text-right border border-slate-200">{target == null ? <span className="text-slate-400">No Target</span> : target.toFixed(2)}</td>
-                      <td className="px-3 py-2.5 text-right border border-slate-200">{row.quarterAchievements[qIndex].toFixed(2)}</td>
-                    </Fragment>
-                  ))}
-                  <td className="px-3 py-2.5 text-right border border-slate-200 font-semibold">{row.totalTarget.toFixed(2)}</td>
-                  <td className="px-3 py-2.5 text-right border border-slate-200 font-semibold">{row.totalAchieved.toFixed(2)}</td>
+                  {[row.q1, row.q2, row.q3, row.q4].map((target, qIndex) => {
+                    const achieved = Number(row.quarterAchievements[qIndex] || 0);
+                    const hasTarget = target !== null && target !== undefined;
+                    const targetClass = hasTarget
+                      ? "bg-indigo-50 text-indigo-900"
+                      : "bg-amber-50 text-amber-800";
+                    const achievedClass = !hasTarget && achieved > 0
+                      ? "bg-orange-100 text-orange-900 font-semibold"
+                      : hasTarget && achieved > 0
+                        ? "bg-emerald-100 text-emerald-900 font-semibold"
+                        : "bg-slate-50 text-slate-600";
+                    return (
+                      <Fragment key={qIndex}>
+                        <td className={`px-3 py-2.5 text-right border border-slate-200 ${targetClass}`}>{!hasTarget ? <span>No Target</span> : Number(target).toFixed(2)}</td>
+                        <td className={`px-3 py-2.5 text-right border border-slate-200 ${achievedClass}`}>{achieved.toFixed(2)}</td>
+                      </Fragment>
+                    );
+                  })}
+                  <td className={`px-3 py-2.5 text-right border border-slate-200 font-semibold ${row.totalTarget > 0 ? "bg-indigo-50 text-indigo-900" : "bg-amber-50 text-amber-800"}`}>{row.totalTarget.toFixed(2)}</td>
+                  <td className={`px-3 py-2.5 text-right border border-slate-200 font-semibold ${row.totalTarget <= 0 && row.totalAchieved > 0 ? "bg-orange-100 text-orange-900" : row.totalTarget > 0 && row.totalAchieved > 0 ? "bg-emerald-100 text-emerald-900" : "bg-slate-50 text-slate-600"}`}>{row.totalAchieved.toFixed(2)}</td>
                   <td className="px-3 py-2.5 text-right border border-slate-200">{row.achievementPct == null ? "—" : `${row.achievementPct.toFixed(1)}%`}</td>
                   <td className={`px-3 py-2.5 text-right border border-slate-200 font-semibold ${row.balance < 0 ? "text-emerald-600" : "text-slate-700"}`}>{row.balance.toFixed(2)}</td>
                 </tr>
@@ -2059,6 +2077,51 @@ function Opportunities({
         )
       ).slice(0, 10);
     }, [filteredOpportunities]);
+
+  // Priority Download Centre datasets: active pipeline only (Won/Lost/Hold excluded).
+  const activePipelineOpportunities = useMemo(
+    () => filteredOpportunities.filter((row) => getOutcome(row) === "Active/In Pipeline"),
+    [filteredOpportunities]
+  );
+
+  const activeOwnerStageData = useMemo(() => {
+    const map = new Map();
+    activePipelineOpportunities.forEach((row) => {
+      const owner = getOwner(row);
+      const stage = getStage(row);
+      const value = getOpportunityValueCrores(row);
+      if (!map.has(owner)) map.set(owner, { "Assigned To": owner, totalValue: 0, totalCount: 0 });
+      const item = map.get(owner);
+      item[`${stage} Value`] = (item[`${stage} Value`] || 0) + value;
+      item[`${stage} Count`] = (item[`${stage} Count`] || 0) + 1;
+      item.totalValue += value;
+      item.totalCount += 1;
+    });
+    return [...map.values()].sort((a, b) => b.totalValue - a.totalValue);
+  }, [activePipelineOpportunities]);
+
+  const activeVerticalData = useMemo(() =>
+    sortByValue(aggregateBy(activePipelineOpportunities, getPCSVertical)).map((item) => ({
+      "PCS Vertical": item.name,
+      "Pipeline Value (Cr)": Number(item.value.toFixed(2)),
+      "Opportunity Count": item.opportunities,
+    })), [activePipelineOpportunities]
+  );
+
+  // Publish data arrays so Download Centre can show them even when it is a separate view.
+  useEffect(() => {
+    registerDashboardExport("opportunities", "Opportunities", [
+      { key: "priority-stage-summary", label: "Priority · Opportunity Stage Summary", columns: ["Opportunity Stage", "Value (Cr)", "Count"], rows: stageData.map((item) => ({ "Opportunity Stage": item.name, "Value (Cr)": item.value, Count: item.opportunities })) },
+      { key: "priority-ob-targets", label: "Priority · Vertical-wise Order Book Targets", rows: obExportData.detail || [] },
+      { key: "priority-owner-stage-active", label: "Priority · Assigned To × Opportunity Stage — Active Pipeline", rows: activeOwnerStageData },
+      { key: "priority-vertical-active", label: "Priority · Pipeline by PCS Vertical — Active Pipeline", rows: activeVerticalData },
+      { key: "priority-vertical-all", label: "Priority · Pipeline by PCS Vertical — Value & Count", rows: pcsVerticalData.map((item) => ({ "PCS Vertical": item.name, "Pipeline Value (Cr)": item.value, "Opportunity Count": item.opportunities })) },
+      { key: "opportunity-stage-summary", label: "Opportunity Stage Summary", rows: stageData },
+      { key: "ob-detail", label: "OB Detailed Target vs Achievement", rows: obExportData.detail || [] },
+      { key: "ob-quarterly", label: "OB Quarterly Target vs Achievement", rows: obExportData.quarterly || [] },
+      { key: "ob-annual", label: "OB Annual Target vs Achievement", rows: obExportData.annual || [] },
+    ]);
+  }, [stageData, obExportData, activeOwnerStageData, activeVerticalData, pcsVerticalData]);
 
   /* =======================================================
      REPRESENTATIVES BY PCS VERTICAL
