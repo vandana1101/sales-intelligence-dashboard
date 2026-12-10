@@ -127,6 +127,16 @@ export default function DownloadCentre() {
   const keysForGroup = (group) => [...group.charts.map((item) => item.key), ...group.sections.map((item) => `${group.pageId}:table:${item.key}`)];
   const selectGroup = (group) => setSelected((old) => new Set([...old, ...keysForGroup(group)]));
   const clearGroup = (group) => setSelected((old) => { const next = new Set(old); keysForGroup(group).forEach((key) => next.delete(key)); return next; });
+  const priorityKeys = useMemo(() => [
+    ...priorityCharts.map((item) => item.key),
+    ...priorityTables.map((item) => item.selectionKey),
+  ], [priorityCharts, priorityTables]);
+  const selectPriorityAll = () => setSelected((old) => new Set([...old, ...priorityKeys]));
+  const clearPriorityAll = () => setSelected((old) => {
+    const next = new Set(old);
+    priorityKeys.forEach((key) => next.delete(key));
+    return next;
+  });
   const selectAll = () => setSelected(new Set(groups.flatMap(keysForGroup)));
   const clearAll = () => setSelected(new Set());
 
@@ -184,7 +194,11 @@ export default function DownloadCentre() {
         {(priorityCharts.length > 0 || priorityTables.length > 0) && <section className="rounded-2xl border-2 border-indigo-200 bg-indigo-50/40 p-5 shadow-sm">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <div><h2 className="text-lg font-bold text-indigo-950">Priority Charts & Tables</h2><p className="mt-1 text-xs text-indigo-700">Key summaries from Opportunities and Activities, shown first for quick selection.</p></div>
-            <span className="text-xs font-semibold text-indigo-700">{priorityCharts.length} charts · {priorityTables.length} tables</span>
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="text-xs font-semibold text-indigo-700">{priorityCharts.length} charts · {priorityTables.length} tables</span>
+              <button onClick={selectPriorityAll} disabled={!priorityKeys.length} className="rounded-lg border border-indigo-200 bg-white px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-50">Select all</button>
+              <button onClick={clearPriorityAll} disabled={!priorityKeys.length} className="rounded-lg border border-indigo-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-50">Clear</button>
+            </div>
           </div>
           {priorityCharts.length > 0 && <><div className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-700"><ImageIcon size={16}/> Priority charts</div><div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{priorityCharts.map((chart) => <label key={chart.key} className={`cursor-pointer rounded-xl border bg-white p-3 ${selected.has(chart.key) ? "border-indigo-300 bg-indigo-50/50" : "border-slate-200"}`}><div className="mb-2 flex items-center gap-2"><input type="checkbox" checked={selected.has(chart.key)} onChange={() => toggle(chart.key)} className="h-4 w-4 accent-indigo-600"/><span className="text-sm font-semibold text-slate-800">{chart.pageLabel} · {chart.title}</span></div><div className="flex h-24 items-center justify-center overflow-hidden rounded-lg border border-slate-100 bg-white p-1">{chartImages[chart.key] ? <img src={chartImages[chart.key]} alt={`${chart.title} preview`} className="h-full w-full object-contain" /> : <span className="text-xs text-slate-400">Preparing chart preview…</span>}</div></label>)}</div></>}
           {priorityTables.length > 0 && <div className="mt-5"><div className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-700"><Table2 size={16}/> Priority tables</div><div className="grid gap-3 lg:grid-cols-2">{priorityTables.map((section) => { const key = section.selectionKey; const rows = makePreviewRows(section.rows); const columns = section.columns?.length ? section.columns : Array.from(new Set(rows.flatMap((row) => Object.keys(row)))); return <label key={key} className={`block min-w-0 cursor-pointer rounded-xl border bg-white p-3 ${selected.has(key) ? "border-indigo-300 bg-indigo-50/40" : "border-slate-200"}`}><div className="mb-2 flex items-center gap-2"><input type="checkbox" checked={selected.has(key)} onChange={() => toggle(key)} className="h-4 w-4 accent-indigo-600"/><span className="text-sm font-semibold text-slate-800">{section.pageLabel} · {section.label.replace(/^Priority · /, "")}</span><span className="ml-auto text-xs text-slate-500">{section.rows.length.toLocaleString("en-IN")} rows</span></div><div className="overflow-x-auto rounded-lg border border-slate-200 bg-white"><table className="min-w-full text-left text-xs"><thead className="bg-slate-100 text-slate-600"><tr>{columns.slice(0, 6).map((column) => <th key={String(column)} className="whitespace-nowrap px-2 py-2 font-semibold">{String(column)}</th>)}</tr></thead><tbody>{rows.map((row, index) => <tr key={index} className="border-t border-slate-100">{columns.slice(0, 6).map((column) => <td key={String(column)} className="max-w-36 truncate whitespace-nowrap px-2 py-2 text-slate-600">{String(row[column] ?? "")}</td>)}</tr>)}</tbody></table></div></label>; })}</div></div>}
